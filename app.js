@@ -436,98 +436,279 @@ function loadScript(src) {
   });
 }
 
-// Copies the part of the camera frame that lies inside the on-screen frame
-// (plus a margin) to a small canvas. Analysing only that keeps each read fast.
+// The part of the camera frame that lies inside the on-screen frame (plus a
+// margin), and the size to analyse it at. Reading only that keeps each read fast.
 const SCAN_MAX_WIDTH = 960;
-const grabCanvas = document.createElement('canvas');
-const grabCtx = grabCanvas.getContext('2d', { willReadFrequently: true });
 
-function grabFrame(video) {
+function frameRegion(video) {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   const cw = video.clientWidth;
   const ch = video.clientHeight;
   if (!vw || !vh || !cw || !ch) return null;
   const scale = Math.max(cw / vw, ch / vh); // the preview uses object-fit: cover
-  const visibleW = cw / scale;
-  const visibleH = ch / scale;
-  const sw = Math.min(visibleW, vw) * 0.9;
-  const sh = Math.min(visibleH, vh, sw * 0.75);
-  const outW = Math.round(Math.min(sw, SCAN_MAX_WIDTH));
-  const outH = Math.round((outW * sh) / sw);
-  if (grabCanvas.width !== outW || grabCanvas.height !== outH) {
-    grabCanvas.width = outW;
-    grabCanvas.height = outH;
-  }
-  grabCtx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, outW, outH);
-  return grabCanvas;
+  const sw = Math.round(Math.min(cw / scale, vw) * 0.9);
+  const sh = Math.round(Math.min(ch / scale, vh, sw * 0.75));
+  const outW = Math.min(sw, SCAN_MAX_WIDTH);
+  return { sx: Math.round((vw - sw) / 2), sy: Math.round((vh - sh) / 2), sw, sh, outW, outH: Math.round((outW * sh) / sw) };
 }
 
-// The bundled ZXing reader on a background thread.
-function workerDetector() {
+const grabCanvas = document.createElement('canvas');
+const grabCtx = grabCanvas.getContext('2d', { willReadFrequently: true });
+
+// The region as pixels, for the bundled reader.
+function grabPixels(video) {
+  const r = frameRegion(video);
+  if (!r) return null;
+  if (grabCanvas.width !== r.outW || grabCanvas.height !== r.outH) {
+    grabCanvas.width = r.outW;
+    grabCanvas.height = r.outH;
+  }
+  grabCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, r.outW, r.outH);
+  return grabCtx.getImageData(0, 0, r.outW, r.outH);
+}
+
+// The region as an ImageBitmap, for the browser's own reader. The browser
+// crops it without bringing the whole camera frame into the page's memory.
+function grabBitmap(video) {
+  const r = frameRegion(video);
+  if (!r) return null;
+  const resize = r.sw > r.outW * 1.25 ? { resizeWidth: r.outW, resizeHeight: r.outH } : undefined;
+  return createImageBitmap(video, r.sx, r.sy, r.sw, r.sh, resize);
+}
+
+// Starts the background thread; it reports which reader it ended up with.
+function startWorker(zxingOnly) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker('scan-worker.js');
+    const worker = new Worker(zxingOnly ? 'scan-worker.js#zxing' : 'scan-worker.js');
     const waiting = new Map();
     let seq = 0;
-    const timer = setTimeout(() => reject(new Error('scan worker did not start')), 8000);
-    worker.onerror = () => {
+    const fail = (message) => {
       clearTimeout(timer);
-      for (const done of waiting.values()) done([]);
+      for (const reply of waiting.values()) reply.reject(new Error(message));
       waiting.clear();
-      reject(new Error('scan worker failed'));
+      worker.terminate();
+      reject(new Error(message));
     };
-    worker.onmessage = (event) => {
-      if (event.data.ready) {
+    const timer = setTimeout(() => fail('scan worker did not start'), 8000);
+    worker.onerror = () => fail('scan worker failed');
+    worker.onmessage = ({ data }) => {
+      if (data.failed) return fail('scan worker failed');
+      if (data.ready) {
         clearTimeout(timer);
-        resolve({
-          detect(video) {
-            const canvas = grabFrame(video);
-            if (!canvas) return Promise.resolve([]);
-            const pixels = grabCtx.getImageData(0, 0, canvas.width, canvas.height);
-            return new Promise((done) => {
+        return resolve({
+          engine: data.engine,
+          send(frame, transfer) {
+            return new Promise((res, rej) => {
               const id = ++seq;
-              waiting.set(id, done);
-              worker.postMessage({ id, width: pixels.width, height: pixels.height, buffer: pixels.data.buffer }, [pixels.data.buffer]);
+              waiting.set(id, { resolve: res, reject: rej });
+              worker.postMessage({ id, ...frame }, transfer);
             });
           },
         });
-        return;
       }
-      waiting.get(event.data.id)?.(event.data.codes);
-      waiting.delete(event.data.id);
+      const reply = waiting.get(data.id);
+      waiting.delete(data.id);
+      if (data.error) reply?.reject(new Error(data.error));
+      else reply?.resolve(data.codes);
     };
   });
 }
 
+// The bundled ZXing reader on a background thread.
+function zxingWorkerMode(worker) {
+  return {
+    name: 'zxing-worker',
+    interval: 120,
+    detect(video) {
+      const pixels = grabPixels(video);
+      if (!pixels) return Promise.resolve([]);
+      return worker.send({ width: pixels.width, height: pixels.height, buffer: pixels.data.buffer }, [pixels.data.buffer]);
+    },
+  };
+}
+
 // Last resort when background threads are unavailable: same reader on the page itself.
-async function pageDetector() {
+async function zxingPageMode() {
   await loadScript('vendor/barcode-detector-ponyfill.js');
   const api = window.BarcodeDetectionAPI;
   api.prepareZXingModule({
     overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? new URL(`vendor/${path}`, document.baseURI).href : prefix + path) },
   });
   const detector = new api.BarcodeDetector({ formats: FORMATS });
-  return { detect: (video) => { const canvas = grabFrame(video); return canvas ? detector.detect(canvas) : Promise.resolve([]); } };
+  return {
+    name: 'zxing-page',
+    interval: 120,
+    detect: (video) => { const pixels = grabPixels(video); return pixels ? detector.detect(pixels) : Promise.resolve([]); },
+  };
 }
 
-// The browser's own detector where it reads EAN codes (Chrome on Android);
-// otherwise the bundled ZXing reader (iPhone, Firefox, desktop).
-async function createDetector() {
-  if ('BarcodeDetector' in window) {
-    try {
-      const supported = await window.BarcodeDetector.getSupportedFormats();
-      if (supported.includes('ean_13')) return new window.BarcodeDetector({ formats: FORMATS.filter((f) => supported.includes(f)) });
-    } catch { /* fall through */ }
-  }
+// The browser's own reader (Chrome on Android), fed with cropped bitmaps.
+function nativeMode(name, read) {
+  return {
+    name,
+    interval: 160,
+    read,
+    async detect(video) {
+      const bitmap = await grabBitmap(video);
+      return bitmap ? withTimeout(read(bitmap), 2000) : [];
+    },
+  };
+}
+
+// A read that never answers counts as a failed read.
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('no answer')), ms))]);
+}
+
+async function pageNativeDetector() {
+  if (!('BarcodeDetector' in window)) return null;
   try {
-    return await workerDetector();
+    const supported = await window.BarcodeDetector.getSupportedFormats();
+    if (!supported.includes('ean_13')) return null;
+    return new window.BarcodeDetector({ formats: FORMATS.filter((f) => supported.includes(f)) });
   } catch {
-    return pageDetector();
+    return null;
   }
+}
+
+// A drawn EAN-13 barcode. A way of reading is only used if it reads this one.
+const TEST_CODE = '4006381333931';
+
+function testBarcode() {
+  const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+  const PARITY = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+  const flip = (bits) => [...bits].map((b) => (b === '0' ? '1' : '0')).join('');
+  const digits = [...TEST_CODE].map(Number);
+  let bits = '101';
+  for (let i = 1; i <= 6; i++) bits += PARITY[digits[0]][i - 1] === 'L' ? L[digits[i]] : [...flip(L[digits[i]])].reverse().join('');
+  bits += '01010';
+  for (let i = 7; i <= 12; i++) bits += flip(L[digits[i]]);
+  bits += '101';
+  const unit = 4;
+  const margin = 48;
+  const canvas = document.createElement('canvas');
+  canvas.width = bits.length * unit + 2 * margin;
+  canvas.height = 220;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#000';
+  [...bits].forEach((bit, i) => { if (bit === '1') ctx.fillRect(margin + i * unit, 30, unit, 160); });
+  return canvas;
+}
+
+async function readsTestBarcode(mode) {
+  try {
+    const bitmap = await createImageBitmap(testBarcode());
+    const codes = await withTimeout(mode.read(bitmap), 3000);
+    return codes.some((c) => c.rawValue === TEST_CODE);
+  } catch {
+    return false;
+  }
+}
+
+// Picks how to read barcodes. The browser's own reader comes first, on the
+// background thread if it works there, else on the page; then the bundled
+// ZXing reader (iPhone, Firefox, desktop). If a way of reading starts failing
+// while in use, the next one takes over.
+async function createDetector() {
+  const worker = await startWorker().catch(() => null);
+  const candidates = [];
+  if (worker?.engine === 'native') candidates.push(nativeMode('native-worker', (bitmap) => worker.send({ bitmap }, [bitmap])));
+  const own = await pageNativeDetector();
+  if (own) candidates.push(nativeMode('native-page', async (bitmap) => { try { return await own.detect(bitmap); } finally { bitmap.close(); } }));
+  const usable = [];
+  for (const mode of candidates) if (await readsTestBarcode(mode)) usable.push(mode);
+
+  const zxing = async () => {
+    try {
+      return zxingWorkerMode(worker?.engine === 'zxing' ? worker : await startWorker(true));
+    } catch {
+      return zxingPageMode();
+    }
+  };
+  let current = usable.shift() || (await zxing());
+  let failures = 0;
+  return {
+    get name() { return current.name; },
+    get interval() { return current.interval; },
+    async detect(video) {
+      try {
+        const codes = await current.detect(video);
+        failures = 0;
+        return codes;
+      } catch {
+        if (++failures >= 3 && current.read) { // only the browser's own reader has something to fall back to
+          current = usable.shift() || (await zxing());
+          failures = 0;
+        }
+        return [];
+      }
+    },
+  };
+}
+
+// Open the app as "/?debug" to see what the scanner is doing on this phone.
+const DEBUG = new URLSearchParams(location.search).has('debug');
+let diagnostics = null;
+
+function startDiagnostics(video, track, detector) {
+  const el = $('scan-debug');
+  el.hidden = false;
+  el.textContent = 'measuring…';
+  const SECONDS = 2;
+  let alive = true;
+  let frames = 0;
+  let frameGap = 0;
+  let lastFrame = 0;
+  let pageGap = 0;
+  let lastPaint = performance.now();
+  let reads = [];
+  const onFrame = (now) => {
+    if (!alive) return;
+    if (lastFrame) frameGap = Math.max(frameGap, now - lastFrame);
+    lastFrame = now;
+    frames++;
+    video.requestVideoFrameCallback(onFrame);
+  };
+  video.requestVideoFrameCallback?.(onFrame);
+  const onPaint = (now) => {
+    if (!alive) return;
+    pageGap = Math.max(pageGap, now - lastPaint);
+    lastPaint = now;
+    requestAnimationFrame(onPaint);
+  };
+  requestAnimationFrame(onPaint);
+  const timer = setInterval(() => {
+    const s = track.getSettings();
+    const mean = reads.length ? Math.round(reads.reduce((a, b) => a + b, 0) / reads.length) : 0;
+    el.textContent = [
+      `reader: ${detector.name}`,
+      `camera: ${s.width}×${s.height} @ ${Math.round(s.frameRate || 0)}`,
+      `preview: ${Math.round(frames / SECONDS)} frames/s, longest gap ${Math.round(frameGap)} ms`,
+      `page: longest gap ${Math.round(pageGap)} ms`,
+      `reads: ${Math.round(reads.length / SECONDS)}/s, ${mean} ms each (max ${Math.round(Math.max(0, ...reads))})`,
+    ].join('\n');
+    frames = 0;
+    frameGap = 0;
+    pageGap = 0;
+    reads = [];
+  }, SECONDS * 1000);
+  return {
+    read: (ms) => reads.push(ms),
+    stop() {
+      alive = false;
+      clearInterval(timer);
+      el.hidden = true;
+    },
+  };
 }
 
 function stopScan() {
   scanning = false;
+  diagnostics?.stop();
+  diagnostics = null;
   if (stream) for (const track of stream.getTracks()) track.stop();
   stream = null;
   $('video').srcObject = null;
@@ -570,18 +751,20 @@ async function startScan() {
     }
     const detector = await detectorPromise;
     $('scan-hint').textContent = t('scanHint');
+    if (DEBUG && scanning) diagnostics = startDiagnostics(video, track, detector);
     while (scanning) {
       const started = performance.now();
       if (video.readyState >= 2) {
         const found = await detector.detect(video).catch(() => []);
+        diagnostics?.read(performance.now() - started);
         const hit = found.find((c) => (c.format === 'upc_e' ? /^\d{6,8}$/.test(c.rawValue) : validBarcode(c.rawValue)));
         if (hit && scanning) {
           navigator.vibrate?.(60);
           return go(hit.rawValue);
         }
       }
-      // About eight reads a second, and always a breather between two reads.
-      await new Promise((r) => setTimeout(r, Math.max(40, 120 - (performance.now() - started))));
+      // Six to eight reads a second, and always a breather between two reads.
+      await new Promise((r) => setTimeout(r, Math.max(40, detector.interval - (performance.now() - started))));
     }
   } catch (err) {
     detectorPromise = null;
