@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mag ik dit?</title>
+<meta name="description" content="Scan een barcode en zie of het product in een FODMAP-arm dieet past, en hoeveel.">
+<meta name="theme-color" content="#0e6b5a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mag ik dit?">
+<style>
+/* Layout: one phone-width column; the result opens with a shelf-label style verdict card. */
+:root {
+  --bg: #f1f5f2;
+  --surface: #ffffff;
+  --ink: #15231d;
+  --muted: #5a6962;
+  --line: #d3dcd6;
+  --accent: #0e6b5a;
+  --on-accent: #ffffff;
+  --ok: #1b7340;      --ok-bg: #dcf2e2;
+  --lim: #8f5300;     --lim-bg: #fdecc6;
+  --no: #b0241c;      --no-bg: #fbdcd8;
+  --unk: #46566a;     --unk-bg: #e2e8ee;
+  --radius: 18px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1512;
+    --surface: #18221d;
+    --ink: #e9f0ec;
+    --muted: #a0b1a9;
+    --line: #2c3a33;
+    --accent: #58cdb4;
+    --on-accent: #06231c;
+    --ok: #74d896;    --ok-bg: #12331f;
+    --lim: #f3c063;   --lim-bg: #3a2b0a;
+    --no: #ff8f85;    --no-bg: #431718;
+    --unk: #b6c3cf;   --unk-bg: #222b34;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.45 var(--font);
+  -webkit-text-size-adjust: 100%;
+  min-height: 100dvh;
+}
+.wrap {
+  max-width: 520px;
+  margin: 0 auto;
+  padding-block: 0 32px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+svg.icon { width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* Top bar */
+.bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-block: calc(12px + env(safe-area-inset-top, 0px)) 12px;
+}
+.bar h1 { font-size: 1.15rem; font-weight: 700; letter-spacing: -0.01em; }
+.bar h1 a { color: inherit; text-decoration: none; }
+.icon-btn {
+  display: inline-grid; place-items: center; width: 44px; height: 44px;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--surface);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 48px; padding: 0 18px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--surface); font-weight: 600;
+}
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.big { width: 100%; min-height: 64px; font-size: 1.15rem; border-radius: var(--radius); }
+.btn.big svg.icon { width: 1.6em; height: 1.6em; }
+
+/* Home */
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.manual { display: flex; gap: 8px; }
+.manual input {
+  flex: 1; min-width: 0; min-height: 48px; padding: 0 14px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--surface); font-variant-numeric: tabular-nums;
+}
+.section-title { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--surface); border-radius: var(--radius); overflow: hidden; }
+.history li + li { border-top: 1px solid var(--line); }
+.history button {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px;
+  border: 0; background: none; text-align: left;
+}
+.history .name { flex: 1; min-width: 0; }
+.history .name b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history .name span { display: block; font-size: 0.85rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill { flex: none; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.v-ok { color: var(--ok); background: var(--ok-bg); }
+.v-limited { color: var(--lim); background: var(--lim-bg); }
+.v-avoid { color: var(--no); background: var(--no-bg); }
+.v-unknown { color: var(--unk); background: var(--unk-bg); }
+.empty { color: var(--muted); font-size: 0.95rem; }
+.message { padding: 12px 14px; border-radius: 14px; background: var(--no-bg); color: var(--no); font-weight: 600; }
+
+/* Scanner */
+.scanner { position: relative; border-radius: var(--radius); overflow: hidden; background: #000; aspect-ratio: 3 / 4; max-height: 70dvh; width: 100%; }
+.scanner video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.reticle { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.reticle div { width: 78%; aspect-ratio: 5 / 3; border-radius: 16px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45); border: 3px solid rgba(255, 255, 255, 0.9); }
+.scan-hint { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-weight: 600; text-shadow: 0 1px 3px #000; padding: 0 12px; }
+.scan-actions { display: flex; gap: 8px; }
+.scan-actions .btn { flex: 1; }
+
+/* Result */
+.product { display: flex; gap: 12px; align-items: center; }
+.product img { width: 64px; height: 64px; object-fit: contain; border-radius: 12px; background: #fff; border: 1px solid var(--line); flex: none; }
+.product .meta { min-width: 0; }
+.product h2 { font-size: 1.15rem; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
+.product p { color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+
+.verdict { border-radius: 22px; padding: 18px 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+.verdict.v-ok { --tone: var(--ok); }
+.verdict.v-limited { --tone: var(--lim); }
+.verdict.v-avoid { --tone: var(--no); }
+.verdict.v-unknown { --tone: var(--unk); }
+.verdict .head { display: flex; align-items: center; gap: 10px; color: var(--tone); }
+.verdict .head svg.icon { width: 2rem; height: 2rem; stroke-width: 2.4; }
+.verdict .head b { font-size: 1.6rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
+.verdict p { color: var(--ink); }
+.amount { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; color: var(--tone); font-variant-numeric: tabular-nums; }
+.amount .lead { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; flex-basis: 100%; }
+.amount .num { font-size: 3.4rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
+.amount .unit { font-size: 1.5rem; font-weight: 700; }
+.amount .per { font-size: 1rem; font-weight: 600; color: var(--ink); }
+.equiv { font-weight: 600; }
+.packbar { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--tone) 22%, transparent); overflow: hidden; }
+.packbar i { display: block; height: 100%; background: var(--tone); border-radius: 999px; }
+.packbar-label { font-size: 0.85rem; color: var(--ink); opacity: 0.8; }
+
+.card { background: var(--surface); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.hit { display: flex; flex-direction: column; gap: 4px; }
+.hit + .hit { border-top: 1px solid var(--line); padding-top: 12px; }
+.hit .row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.hit .row b { font-weight: 700; }
+.hit .share { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; font-size: 0.9rem; }
+.hit .found { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.chip.potent { border-color: var(--no); color: var(--no); }
+.notes { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: 0.9rem; display: flex; flex-direction: column; gap: 4px; }
+details.card { display: block; }
+details summary { font-weight: 700; cursor: pointer; }
+details.card p { color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; margin-top: 10px; }
+details.minor { border-top: 1px solid var(--line); padding-top: 12px; }
+details.minor summary { font-weight: 600; color: var(--muted); font-size: 0.9rem; }
+details.minor[open] summary { margin-bottom: 12px; }
+details.minor .hit + .hit { margin-top: 12px; }
+.links { display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem; color: var(--muted); }
+.links a { color: var(--accent); font-weight: 600; }
+.sticky-scan { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
+.loading { display: flex; align-items: center; gap: 12px; color: var(--muted); padding: 24px 0; }
+.spinner { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+/* Settings */
+dialog { border: 0; border-radius: 22px; padding: 0; width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); background: var(--surface); color: var(--ink); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.sheet { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.sheet h2 { font-size: 1.2rem; }
+.sheet .help { color: var(--muted); font-size: 0.9rem; }
+.toggles { display: flex; flex-direction: column; }
+.toggles label { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.toggles label span { flex: 1; min-width: 0; }
+.toggles label small { display: block; color: var(--muted); }
+.toggles input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.field select { min-height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 8v8M10.5 8v8M13.5 8v8M17 8v8"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 6h8M16 6h4M4 12h2M10 12h10M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></symbol>
+  <symbol id="i-limited" viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M5 7l-3 7a3.5 3.5 0 0 0 6 0L5 7ZM19 7l-3 7a3.5 3.5 0 0 0 6 0l-3-7ZM8 21h8"/></symbol>
+  <symbol id="i-avoid" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8 8 8 8M16 8l-8 8"/></symbol>
+  <symbol id="i-unknown" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.2 9a3 3 0 1 1 4.3 2.7c-.9.5-1.5 1.1-1.5 2.1M12 17.2v.3"/></symbol>
+  <symbol id="i-torch" viewBox="0 0 24 24"><path d="M8 2h8l-1 6 2 3v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9l2-3-1-6ZM12 13v3"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header class="bar">
+    <h1><a href="#" id="home-link">Mag ik dit?</a></h1>
+    <button class="icon-btn" id="btn-settings" type="button"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg></button>
+  </header>
+
+  <main>
+    <section id="view-home" class="stack">
+      <div id="home-message" class="message" role="alert" hidden></div>
+      <button class="btn primary big" id="btn-scan" type="button"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span data-t="scan"></span></button>
+      <form class="manual" id="manual">
+        <input id="code-input" name="code" inputmode="numeric" autocomplete="off" pattern="[0-9 ]{8,16}" required>
+        <button class="btn" type="submit" data-t="lookup"></button>
+      </form>
+      <h2 class="section-title" data-t="recent"></h2>
+      <ul class="history" id="history"></ul>
+      <p class="empty" id="history-empty" data-t="noHistory"></p>
+    </section>
+
+    <section id="view-scan" class="stack" hidden>
+      <div class="scanner">
+        <video id="video" playsinline muted autoplay></video>
+        <div class="reticle"><div></div></div>
+        <p class="scan-hint" id="scan-hint"></p>
+      </div>
+      <div class="scan-actions">
+        <button class="btn" id="btn-torch" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-torch"/></svg><span data-t="torch"></span></button>
+        <button class="btn" id="btn-stop" type="button" data-t="stop"></button>
+      </div>
+    </section>
+
+    <section id="view-result" class="stack" hidden></section>
+  </main>
+</div>
+
+<dialog id="settings">
+  <form method="dialog" class="sheet">
+    <h2 data-t="settings"></h2>
+    <div>
+      <p><b data-t="sensitiveTitle"></b></p>
+      <p class="help" data-t="sensitiveHelp"></p>
+    </div>
+    <div class="toggles" id="group-toggles"></div>
+    <div class="field">
+      <label for="lang-select" data-t="language"></label>
+      <select id="lang-select"><option value="nl">Nederlands</option><option value="en">English</option></select>
+    </div>
+    <p class="help" data-t="disclaimer"></p>
+    <p class="help" data-t="attribution"></p>
+    <button class="btn primary" type="submit" data-t="done"></button>
+  </form>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
