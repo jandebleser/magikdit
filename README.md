@@ -32,10 +32,14 @@ npm test           # analysis tests (Node 18+)
 
 The camera works on `localhost` and on any **https** address. Plain `http://` on another host will not get camera access.
 
-## Put it on a phone
+## Live site
 
-Copy the folder (everything except `test/`) to any static https host, open the address on the phone and choose
-"Add to Home screen". Open a product directly with `https://<host>/#<barcode>`.
+https://magikdit.be, served by GitHub Pages from the `main` branch of this repository. To publish a change: commit and
+`git push`; the site updates within a minute or two. On the phone, open the address and choose "Add to Home screen".
+A product can be opened directly with `https://magikdit.be/#<barcode>`.
+
+DNS is at Gandi: four A and four AAAA records on the bare domain pointing at GitHub Pages, and `www` as a CNAME to
+`jandebleser.github.io`. The `CNAME` file in this repository holds the custom domain; do not remove it.
 
 After changing a file, bump `CACHE` in `sw.js` so installed phones pick up the new version at once (otherwise they
 update on the second launch).
