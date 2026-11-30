@@ -436,6 +436,80 @@ function loadScript(src) {
   });
 }
 
+// Copies the part of the camera frame that lies inside the on-screen frame
+// (plus a margin) to a small canvas. Analysing only that keeps each read fast.
+const SCAN_MAX_WIDTH = 960;
+const grabCanvas = document.createElement('canvas');
+const grabCtx = grabCanvas.getContext('2d', { willReadFrequently: true });
+
+function grabFrame(video) {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const cw = video.clientWidth;
+  const ch = video.clientHeight;
+  if (!vw || !vh || !cw || !ch) return null;
+  const scale = Math.max(cw / vw, ch / vh); // the preview uses object-fit: cover
+  const visibleW = cw / scale;
+  const visibleH = ch / scale;
+  const sw = Math.min(visibleW, vw) * 0.9;
+  const sh = Math.min(visibleH, vh, sw * 0.75);
+  const outW = Math.round(Math.min(sw, SCAN_MAX_WIDTH));
+  const outH = Math.round((outW * sh) / sw);
+  if (grabCanvas.width !== outW || grabCanvas.height !== outH) {
+    grabCanvas.width = outW;
+    grabCanvas.height = outH;
+  }
+  grabCtx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, outW, outH);
+  return grabCanvas;
+}
+
+// The bundled ZXing reader on a background thread.
+function workerDetector() {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker('scan-worker.js');
+    const waiting = new Map();
+    let seq = 0;
+    const timer = setTimeout(() => reject(new Error('scan worker did not start')), 8000);
+    worker.onerror = () => {
+      clearTimeout(timer);
+      for (const done of waiting.values()) done([]);
+      waiting.clear();
+      reject(new Error('scan worker failed'));
+    };
+    worker.onmessage = (event) => {
+      if (event.data.ready) {
+        clearTimeout(timer);
+        resolve({
+          detect(video) {
+            const canvas = grabFrame(video);
+            if (!canvas) return Promise.resolve([]);
+            const pixels = grabCtx.getImageData(0, 0, canvas.width, canvas.height);
+            return new Promise((done) => {
+              const id = ++seq;
+              waiting.set(id, done);
+              worker.postMessage({ id, width: pixels.width, height: pixels.height, buffer: pixels.data.buffer }, [pixels.data.buffer]);
+            });
+          },
+        });
+        return;
+      }
+      waiting.get(event.data.id)?.(event.data.codes);
+      waiting.delete(event.data.id);
+    };
+  });
+}
+
+// Last resort when background threads are unavailable: same reader on the page itself.
+async function pageDetector() {
+  await loadScript('vendor/barcode-detector-ponyfill.js');
+  const api = window.BarcodeDetectionAPI;
+  api.prepareZXingModule({
+    overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? new URL(`vendor/${path}`, document.baseURI).href : prefix + path) },
+  });
+  const detector = new api.BarcodeDetector({ formats: FORMATS });
+  return { detect: (video) => { const canvas = grabFrame(video); return canvas ? detector.detect(canvas) : Promise.resolve([]); } };
+}
+
 // The browser's own detector where it reads EAN codes (Chrome on Android);
 // otherwise the bundled ZXing reader (iPhone, Firefox, desktop).
 async function createDetector() {
@@ -445,12 +519,11 @@ async function createDetector() {
       if (supported.includes('ean_13')) return new window.BarcodeDetector({ formats: FORMATS.filter((f) => supported.includes(f)) });
     } catch { /* fall through */ }
   }
-  await loadScript('vendor/barcode-detector-ponyfill.js');
-  const api = window.BarcodeDetectionAPI;
-  api.prepareZXingModule({
-    overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? new URL(`vendor/${path}`, document.baseURI).href : prefix + path) },
-  });
-  return new api.BarcodeDetector({ formats: FORMATS });
+  try {
+    return await workerDetector();
+  } catch {
+    return pageDetector();
+  }
 }
 
 function stopScan() {
@@ -492,9 +565,13 @@ async function startScan() {
       $('btn-torch').hidden = false;
       $('btn-torch').onclick = () => track.applyConstraints({ advanced: [{ torch: (on = !on) }] }).catch(() => {});
     }
+    if (track.getCapabilities?.().focusMode?.includes('continuous')) {
+      track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    }
     const detector = await detectorPromise;
     $('scan-hint').textContent = t('scanHint');
     while (scanning) {
+      const started = performance.now();
       if (video.readyState >= 2) {
         const found = await detector.detect(video).catch(() => []);
         const hit = found.find((c) => (c.format === 'upc_e' ? /^\d{6,8}$/.test(c.rawValue) : validBarcode(c.rawValue)));
@@ -503,7 +580,8 @@ async function startScan() {
           return go(hit.rawValue);
         }
       }
-      await new Promise((r) => setTimeout(r, 120));
+      // About eight reads a second, and always a breather between two reads.
+      await new Promise((r) => setTimeout(r, Math.max(40, 120 - (performance.now() - started))));
     }
   } catch (err) {
     detectorPromise = null;
