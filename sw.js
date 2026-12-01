@@ -1,5 +1,5 @@
 // Keeps the app itself available offline. Product lookups always go to the network.
-const CACHE = 'magikdit-v3';
+const CACHE = 'magikdit-v4';
 const SHELL = ['./', 'index.html', 'app.js', 'analyze.js', 'fodmap-data.js', 'scan-worker.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {

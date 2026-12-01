@@ -42,8 +42,8 @@ DNS is at Gandi: four A and four AAAA records on the bare domain pointing at Git
 `jandebleser.github.io`. The `CNAME` file in this repository holds the custom domain; do not remove it.
 
 If the scanner misbehaves on a phone, open `https://magikdit.be/?debug` and start scanning: a readout on the camera
-picture shows which barcode reader is in use, the camera resolution, how smoothly the preview runs and how long each
-read takes.
+picture shows which barcode reader is in use and how it gets its frames, the camera resolution, how smoothly the preview runs
+with and without reading, and how long each read takes.
 
 After changing a file, bump `CACHE` in `sw.js` so installed phones pick up the new version at once (otherwise they
 update on the second launch).
@@ -54,5 +54,6 @@ update on the second launch).
 - `analyze.js`: ingredient parsing, share estimation, verdict (pure, tested)
 - `fodmap-data.js`: the ingredient table and the look-alike exclusions
 - `sw.js`, `manifest.webmanifest`, `icons/`: offline shell and install metadata
-- `scan-worker.js`: reads barcodes on a background thread (the browser's own reader on Android Chrome, else ZXing)
+- `scan-worker.js`: reads barcodes on a background thread (the browser's own reader on Android Chrome, else ZXing);
+  in Chrome the camera hands its frames straight to this thread
 - `vendor/`: barcode reader for browsers without a built-in one (barcode-detector 3.2.3 + zxing-wasm 3.1.6, MIT)
